@@ -1,11 +1,9 @@
-
 #include <gpiod.h>
 #include <iostream>
 #include <unistd.h>
 #include <string>
 
 // GPIO (BCM)
-// หมายเหตุ: บน Pi 5 ให้ใช้เลข BCM เดิมได้เลย libgpiod จะจัดการให้เอง
 const int RS = 26;
 const int EN = 19;
 const int D4 = 13;
@@ -13,40 +11,51 @@ const int D5 = 6;
 const int D6 = 5;
 const int D7 = 11;
 
-// สร้างตัวแปร Global สำหรับเก็บโครงสร้าง GPIO Lines
-struct gpiod_line *line_RS, *line_EN, *line_D4, *line_D5, *line_D6, *line_D7;
+// ขา GPIO สำหรับ v2 จะเก็บใน struct gpiod_line_request
+struct gpiod_line_request *line_request = nullptr;
 
-// ฟังก์ชันจำลอง gpioWrite เดิม
-void gpioWrite(struct gpiod_line *line, int value)
+// แมปค่า Offset ของขาแต่ละชื่อ เพื่อใช้เรียกแยกรายขา
+enum
 {
-    if (line)
+    INDEX_RS,
+    INDEX_EN,
+    INDEX_D4,
+    INDEX_D5,
+    INDEX_D6,
+    INDEX_D7,
+    NUM_LINES
+};
+
+void gpioWrite(int line_index, int value)
+{
+    if (line_request)
     {
-        gpiod_line_set_value(line, value);
+        gpiod_line_request_set_value(line_request, line_index, value ? GPIOD_LINE_VALUE_ACTIVE : GPIOD_LINE_VALUE_INACTIVE);
     }
 }
 
 void pulseEnable()
 {
-    gpioWrite(line_EN, 0);
+    gpioWrite(INDEX_EN, 0);
     usleep(1);
-    gpioWrite(line_EN, 1);
+    gpioWrite(INDEX_EN, 1);
     usleep(1);
-    gpioWrite(line_EN, 0);
+    gpioWrite(INDEX_EN, 0);
     usleep(100);
 }
 
 void write4Bits(int value)
 {
-    gpioWrite(line_D4, (value >> 0) & 1);
-    gpioWrite(line_D5, (value >> 1) & 1);
-    gpioWrite(line_D6, (value >> 2) & 1);
-    gpioWrite(line_D7, (value >> 3) & 1);
+    gpioWrite(INDEX_D4, (value >> 0) & 1);
+    gpioWrite(INDEX_D5, (value >> 1) & 1);
+    gpioWrite(INDEX_D6, (value >> 2) & 1);
+    gpioWrite(INDEX_D7, (value >> 3) & 1);
     pulseEnable();
 }
 
 void sendByte(int value, bool mode)
 {
-    gpioWrite(line_RS, mode ? 1 : 0);
+    gpioWrite(INDEX_RS, mode ? 1 : 0);
 
     write4Bits(value >> 4);
     write4Bits(value & 0x0F);
@@ -98,12 +107,11 @@ void lcdInit()
 
 int main()
 {
-    // 1. เปิดใช้งาน GPIO Chip สำหรับ Raspberry Pi 5 (มักจะเป็น gpiochip4 สำหรับควบคุมขาภายนอก)
-    struct gpiod_chip *chip = gpiod_chip_open_by_name("gpiochip4");
+    // 1. เปิดใช้งาน GPIO Chip ใน v2 จะใช้ gpiod_chip_open
+    struct gpiod_chip *chip = gpiod_chip_open("/dev/gpiochip4");
     if (!chip)
     {
-        // หากเปิด gpiochip4 ไม่ได้ ให้ลองเปิด gpiochip0 (ขึ้นอยู่กับ OS เวอร์ชันนั้นๆ)
-        chip = gpiod_chip_open_by_name("gpiochip0");
+        chip = gpiod_chip_open("/dev/gpiochip0");
     }
 
     if (!chip)
@@ -112,22 +120,29 @@ int main()
         return 1;
     }
 
-    // 2. ขอสิทธิ์ควบคุมขา (Request Lines) และตั้งค่าเป็น OUTPUT
-    line_RS = gpiod_chip_get_line(chip, RS);
-    line_EN = gpiod_chip_get_line(chip, EN);
-    line_D4 = gpiod_chip_get_line(chip, D4);
-    line_D5 = gpiod_chip_get_line(chip, D5);
-    line_D6 = gpiod_chip_get_line(chip, D6);
-    line_D7 = gpiod_chip_get_line(chip, D7);
+    // 2. ตั้งค่าการ Request ขาพร้อมกันเป็นกลุ่มแบบ v2 API
+    struct gpiod_line_settings *settings = gpiod_line_settings_new();
+    gpiod_line_settings_set_direction(settings, GPIOD_LINE_DIRECTION_OUTPUT);
 
-    if (gpiod_line_request_output(line_RS, "lcd", 0) < 0 ||
-        gpiod_line_request_output(line_EN, "lcd", 0) < 0 ||
-        gpiod_line_request_output(line_D4, "lcd", 0) < 0 ||
-        gpiod_line_request_output(line_D5, "lcd", 0) < 0 ||
-        gpiod_line_request_output(line_D6, "lcd", 0) < 0 ||
-        gpiod_line_request_output(line_D7, "lcd", 0) < 0)
+    struct gpiod_line_config *line_cfg = gpiod_line_config_new();
+    unsigned int offsets[NUM_LINES] = {(unsigned int)RS, (unsigned int)EN, (unsigned int)D4, (unsigned int)D5, (unsigned int)D6, (unsigned int)D7};
+
+    gpiod_line_config_add_line_settings(line_cfg, offsets, NUM_LINES, settings);
+
+    struct gpiod_request_config *req_cfg = gpiod_request_config_new();
+    gpiod_request_config_set_consumer(req_cfg, "lcdtest");
+
+    // ทำการขอสิทธิ์คุมขาทั้งหมด
+    line_request = gpiod_chip_request_lines(chip, req_cfg, line_cfg);
+
+    // เคลียร์ memory ของการตั้งค่าที่ไม่ได้ใช้แล้ว
+    gpiod_line_settings_free(settings);
+    gpiod_line_config_free(line_cfg);
+    gpiod_request_config_free(req_cfg);
+
+    if (!line_request)
     {
-        std::cout << "Failed to request GPIO lines as output\n";
+        std::cout << "Failed to request GPIO lines\n";
         gpiod_chip_close(chip);
         return 1;
     }
@@ -141,13 +156,8 @@ int main()
     setCursor(0, 1);
     print("Raspberry Pi");
 
-    // 4. คืนสิทธิ์การควบคุม (แทน gpioTerminate เดิม)
-    gpiod_line_release(line_RS);
-    gpiod_line_release(line_EN);
-    gpiod_line_release(line_D4);
-    gpiod_line_release(line_D5);
-    gpiod_line_release(line_D6);
-    gpiod_line_release(line_D7);
+    // 4. ปิดและคืนสิทธิ์เมื่อจบโปรแกรม
+    gpiod_line_request_release(line_request);
     gpiod_chip_close(chip);
 
     return 0;
