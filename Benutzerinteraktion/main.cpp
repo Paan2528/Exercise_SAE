@@ -3,24 +3,35 @@
 #include <ctime>
 #include <thread>
 #include <chrono>
-#include <fstream> // ใช้สำหรับอ่านสถานะพินในระบบลินุกซ์
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <array>
 #include "LCD1602.h"
 
-// ฟังก์ชันสำหรับอ่านค่าจากพินปุ่มกด (GPIO 17)
-int getButtonValue()
+int checkButton27()
 {
-    std::ifstream infile("/sys/class/gpio/gpio17/value");
-    int val = 1; // ค่าเริ่มต้นเป็น 1 (ปล่อยปุ่ม)
-    if (infile >> val)
+    std::array<char, 128> buffer;
+    std::string result;
+
+    std::unique_ptr<FILE, decltype(&pclose)> pipe(popen("pinctrl get 27", "r"), pclose);
+    if (!pipe)
+        return 1;
+
+    while (fgets(buffer.data(), buffer.size(), pipe.get()) != nullptr)
     {
-        infile.close();
+        result += buffer.data();
     }
-    return val;
+
+    if (result.find("lo") != std::string::npos)
+    {
+        return 0;
+    }
+    return 1;
 }
 
 int main()
 {
-    // ตั้งค่าหน้าจอ LCD
     LCD1602 lcd(0x27);
     lcd.init();
 
@@ -36,11 +47,9 @@ int main()
     lcd.setCursor(0, 0);
     lcd.print("Press Button!");
 
-    // ลูปตรวจสอบการกดปุ่ม
     while (true)
     {
-        // เรียกฟังก์ชันอ่านค่า (ถ้ากดปุ่ม ค่ากระแสไฟจะถูกดึงลงกราวด์กลายเป็น 0)
-        if (getButtonValue() == 0)
+        if (checkButton27() == 0)
         {
             int index = rand() % 4;
 
@@ -51,11 +60,10 @@ int main()
             lcd.setCursor(0, 1);
             lcd.print("Random!");
 
-            // หน่วงเวลา 300 มิลลิวินาที กันปุ่มเบิ้ล
             std::this_thread::sleep_for(std::chrono::milliseconds(300));
         }
 
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
     }
 
     return 0;
