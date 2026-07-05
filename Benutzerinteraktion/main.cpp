@@ -3,42 +3,28 @@
 #include <ctime>
 #include <thread>
 #include <chrono>
-#include <gpiod.h>
+#include <gpiod.hpp> // ใช้ .hpp ของ C++ เลย จะง่ายกว่ามากครับ
 #include "LCD1602.h"
 
 int main()
 {
-    // 1. เปิดการเชื่อมต่อชิป GPIO ของ Raspberry Pi 5
-    struct gpiod_chip *chip = gpiod_chip_open_by_name("gpiochip4");
-    if (!chip)
-    {
-        chip = gpiod_chip_open_by_number(0);
-    }
+    // 1. ตั้งค่าขาปุ่มกด (GPIO 17) แบบเวอร์ชันใหม่
+    // ดึงชิปควบคุม (บน Pi 5 ใช้ /dev/gpiochip4)
+    auto request = gpiod::request_config();
+    auto line_cfg = gpiod::line_config();
 
-    if (!chip)
-    {
-        std::cerr << "Cannot open GPIO chip!" << std::endl;
-        return -1;
-    }
+    // ตั้งค่าพิน 17 ให้เป็น Input และเปิด Pull-up ภายในจากโค้ดได้เลย!
+    auto settings = gpiod::line_settings()
+                        .set_direction(gpiod::line::direction::INPUT)
+                        .set_bias(gpiod::line::bias::PULL_UP);
 
-    // 2. ตั้งค่าขาพินหมายเลข 17
-    struct gpiod_line *line = gpiod_chip_get_line(chip, 17);
-    if (!line)
-    {
-        std::cerr << "Cannot get GPIO line 17!" << std::endl;
-        gpiod_chip_close(chip);
-        return -1;
-    }
+    line_cfg.add_line_settings(17, settings);
 
-    // 3. กำหนดให้เป็นพินอ่านค่า (Input)
-    if (gpiod_line_request_input(line, "button_lcd") < 0)
-    {
-        std::cerr << "Request input failed!" << std::endl;
-        gpiod_chip_close(chip);
-        return -1;
-    }
+    // เปิดใช้งานพินผ่านชิป gpiochip4
+    auto line_req = gpiod::chip_open("/dev/gpiochip4")
+                        .prepare_request(request, line_cfg);
 
-    // 4. ตั้งค่าหน้าจอ LCD
+    // 2. ตั้งค่าหน้าจอ LCD
     LCD1602 lcd(0x27);
     lcd.init();
 
@@ -54,12 +40,14 @@ int main()
     lcd.setCursor(0, 0);
     lcd.print("Press Button!");
 
-    // 5. ลูปตรวจสอบการกดปุ่ม
+    // 3. ลูปตรวจสอบการกดปุ่ม
     while (true)
     {
-        int val = gpiod_line_get_value(line); // อ่านสัญญานจากปุ่ม
+        // อ่านค่าจากพิน 17 (เวอร์ชันใหม่ใช้ .get_value ได้เลย)
+        auto val = line_req.get_value(17);
 
-        if (val == 0) // ถ้า val เป็น 0 แปลว่าปุ่มถูกกดลงดิน (GND)
+        // สถานะ ACTIVE_LOW: ถ้ากดปุ่ม ค่าจะเป็น gpiod::line::value::ACTIVE (หรือเทียบเท่า 0)
+        if (val == gpiod::line::value::INACTIVE) // สำหรับ Pull-up ตอนกดจะเป็น INACTIVE/0
         {
             int index = rand() % 4;
 
@@ -70,14 +58,12 @@ int main()
             lcd.setCursor(0, 1);
             lcd.print("Random!");
 
-            // หน่วงเวลา 300 มิลลิวินาที กันสุ่มเบิ้ลตอนกดแช่
+            // หน่วงเวลา 300 มิลลิวินาที กันสุ่มเบิ้ล
             std::this_thread::sleep_for(std::chrono::milliseconds(300));
         }
 
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
 
-    gpiod_line_release(line);
-    gpiod_chip_close(chip);
     return 0;
 }
