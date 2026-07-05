@@ -9,7 +9,6 @@
 #include <array>
 #include "LCD1602.h"
 
-// ใช้ระบบดึงคำสั่งตรงจากบอร์ด (pinctrl get 27) ที่ทำงานได้ชัวร์ 100%
 int checkButton27()
 {
     std::array<char, 128> buffer;
@@ -24,7 +23,6 @@ int checkButton27()
         result += buffer.data();
     }
 
-    // ถ้าเจอคำว่า lo แปลว่าสัญญานโดนดึงลงดิน (กดปุ่มหรือแตะสาย)
     if (result.find("lo") != std::string::npos)
     {
         return 0;
