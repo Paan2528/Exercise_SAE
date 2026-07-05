@@ -3,12 +3,37 @@
 #include <ctime>
 #include <thread>
 #include <chrono>
-#include <gpiod.h> // ใช้การดึงผ่านฟังก์ชัน ctxless แบบ C Direct
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <array>
 #include "LCD1602.h"
+
+// ใช้ระบบดึงคำสั่งตรงจากบอร์ด (pinctrl get 27) ที่ทำงานได้ชัวร์ 100%
+int checkButton27()
+{
+    std::array<char, 128> buffer;
+    std::string result;
+
+    std::unique_ptr<FILE, decltype(&pclose)> pipe(popen("pinctrl get 27", "r"), pclose);
+    if (!pipe)
+        return 1;
+
+    while (fgets(buffer.data(), buffer.size(), pipe.get()) != nullptr)
+    {
+        result += buffer.data();
+    }
+
+    // ถ้าเจอคำว่า lo แปลว่าสัญญานโดนดึงลงดิน (กดปุ่มหรือแตะสาย)
+    if (result.find("lo") != std::string::npos)
+    {
+        return 0;
+    }
+    return 1;
+}
 
 int main()
 {
-    // ตั้งค่าหน้าจอ LCD
     LCD1602 lcd(0x27);
     lcd.init();
 
@@ -24,20 +49,9 @@ int main()
     lcd.setCursor(0, 0);
     lcd.print("Press Button!");
 
-    // ลูปตรวจสอบการกดปุ่ม
     while (true)
     {
-        // อ่านค่าขา 27 จาก gpiochip4 โดยตรง (คืนค่าเป็น 0 เมื่อเป็น lo และ 1 เมื่อเป็น hi)
-        int val = gpiod_ctxless_get_value("gpiochip4", 27, false, "button_check");
-
-        // ถ้าไม่เจอ gpiochip4 ให้ลองชิปเริ่มต้นระบบ (เลข 0)
-        if (val < 0)
-        {
-            val = gpiod_ctxless_get_value("0", 27, false, "button_check");
-        }
-
-        // จากรูปของคุณ ตอนกดปุ่ม/แตะสาย สถานะคือ 'lo' ซึ่งฟังก์ชันจะส่งค่ากลับมาเป็น 0
-        if (val == 0)
+        if (checkButton27() == 0)
         {
             int index = rand() % 4;
 
@@ -48,7 +62,6 @@ int main()
             lcd.setCursor(0, 1);
             lcd.print("Random!");
 
-            // หน่วงเวลา 300 มิลลิวินาที เพื่อไม่ให้สุ่มคำเบิ้ลรัวๆ
             std::this_thread::sleep_for(std::chrono::milliseconds(300));
         }
 
