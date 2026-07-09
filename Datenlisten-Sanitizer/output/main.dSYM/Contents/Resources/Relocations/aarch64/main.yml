@@ -1,0 +1,5 @@
+---
+triple:          'arm64-apple-darwin'
+binary-path:     '/Users/salihkayan/software engineering semester 1/Datenlisten-Sanitizer/output/main'
+relocations:     []
+...
