@@ -10,65 +10,74 @@
 #include <functional>
 #include "LCD1602.h"
 
-int checkButton17()
+bool readButtonState(int pin)
 {
-    std::array<char, 128> buffer;
-    std::string result;
-
-    std::unique_ptr<FILE, decltype(&pclose)> pipe(popen("pinctrl get 17", "r"), pclose);
+    std::string command = "pinctrl get " + std::to_string(pin);
+    FILE *pipe = popen(command.c_str(), "r");
     if (!pipe)
-        return 1;
+        return false;
 
-    while (fgets(buffer.data(), buffer.size(), pipe.get()) != nullptr)
+    char buffer[128];
+    std::string result = "";
+    while (fgets(buffer, sizeof(buffer), pipe) != nullptr)
     {
-        result += buffer.data();
+        result += buffer;
+        if (result.find("lo") != std::string::npos)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+void checkButton17()
+{
+    if (readButtonState(17))
+    {
+        LCD1602 lcd(0x27);
+        lcd.init();
+        lcd.clear();
+        lcd.setCursor(0, 1);
+        lcd.print("Button pin 17");
+        std::cout << "pin 17 is work!" << std::endl;
     }
 }
-int checkButton27()
+void checkButton27()
 {
-    std::array<char, 128> buffer;
-    std::string result;
-
-    std::unique_ptr<FILE, decltype(&pclose)> pipe(popen("pinctrl get 27", "r"), pclose);
-    if (!pipe)
-        return 1;
-
-    while (fgets(buffer.data(), buffer.size(), pipe.get()) != nullptr)
+    if (readButtonState(27))
     {
-        result += buffer.data();
+        LCD1602 lcd(0x27);
+        lcd.init();
+        lcd.clear();
+        lcd.setCursor(0, 1);
+        lcd.print("Button pin 17");
+        std::cout << "pin 17 is work!" << std::endl;
     }
 }
-void callblack(int button)
+void checkButton(bool pressed, void (*callback)())
 {
-    LCD1602 lcd(0x27);
-    lcd.init();
-    lcd.clear();
-
-    if (button == checkButton17())
+    if (pressed)
     {
-        lcd.setCursor(0, 0);
-        lcd.print("Button 1");
-    }
-    else
-    {
-        lcd.setCursor(0, 0);
-        lcd.print("Button2");
+        callback();
     }
 }
 
 int main()
 {
+    std::system("sudo pinctrl set 17 ip pu");
+    std::system("sudo pinctrl set 27 ip pu");
 
+    LCD1602 lcd(0x27);
+    lcd.init();
+    lcd.clear();
+    lcd.setCursor(0, 0);
+    lcd.print("Presse press the button");
     while (true)
     {
-        if (checkButton17() == 0)
-        {
-            callblack(17);
-        }
-        if (checkButton27() == 0)
-        {
-            callblack(27);
-        }
+        bool button1 = readButtonState(17);
+        bool button2 = readButtonState(27);
+
+        checkButton(button1, &checkButton17);
+        checkButton(button2, &checkButton27);
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
     }
 }
